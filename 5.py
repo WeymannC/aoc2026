@@ -1,5 +1,4 @@
 from collections import deque
-from itertools import cycle
 from typing import Callable
 
 from aocd import get_data
