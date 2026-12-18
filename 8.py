@@ -1,5 +1,5 @@
 from functools import lru_cache
-from math import floor, sqrt, remainder
+from math import floor, sqrt
 
 from aocd import get_data
 
