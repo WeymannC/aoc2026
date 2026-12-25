@@ -1,6 +1,6 @@
 from collections import deque
 from copy import deepcopy
-from itertools import pairwise
+from itertools import combinations
 from time import perf_counter
 
 from aocd import get_data
@@ -51,7 +51,7 @@ L-J"""
 assert compute_time(parse_input(time_example)) == 50104
 
 
-def fill_forced_tiles(board: list[list[str]]) -> list[list[str]]:
+def fill_tiles(board: list[list[str]], only_forced: bool = True) -> list[list[str]]:
     max_x, max_y = len(board[0]), len(board)
     connectors = {
         ("above", "below"): "|",
@@ -61,62 +61,107 @@ def fill_forced_tiles(board: list[list[str]]) -> list[list[str]]:
         ("above", "right"): "L",
         ("above", "left"): "J",
     }
+    damaged_tiles = [
+        (x, y)
+        for y, line in enumerate(board)
+        for x, tile in enumerate(line)
+        if tile == "."
+    ]
+    final_path_length = sum(1 for line in board for tile in line if tile != "#")
 
     changes_made = True
     while changes_made:
         changes_made = False
-        for y, line in enumerate(board):
-            for x, tile in enumerate(line):
-                if tile != ".":
+        queue: deque[tuple[int, list[list[str]]]] = deque([(0, board)])
+        while queue:
+            i, board = queue.pop()
+            if i >= len(damaged_tiles):
+                continue
+            check_loop = i == len(damaged_tiles) - 1
+            x, y = damaged_tiles[i]
+            if board[y][x] != ".":
+                queue.append((i+1, board))
+                continue
+
+            forced_directions = []
+            available_directions = []
+            if y > 0 and (neighbor := board[y - 1][x]) in ["|", "F", "7", "."]:
+                available_directions.append("above")
+                if neighbor != ".":
+                    forced_directions.append("above")
+            if y < max_y - 1 and (neighbor := board[y + 1][x]) in [
+                "|",
+                "L",
+                "J",
+                ".",
+            ]:
+                available_directions.append("below")
+                if neighbor != ".":
+                    forced_directions.append("below")
+            if x > 0 and (neighbor := board[y][x - 1]) in ["-", "F", "L", "."]:
+                available_directions.append("left")
+                if neighbor != ".":
+                    forced_directions.append("left")
+            if x < max_x - 1 and (neighbor := board[y][x + 1]) in [
+                "-",
+                "7",
+                "J",
+                ".",
+            ]:
+                available_directions.append("right")
+                if neighbor != ".":
+                    forced_directions.append("right")
+
+            if len(forced_directions) > 2:
+                continue
+            if len(available_directions) < 2:
+                continue
+            if len(forced_directions) == 2:
+                board[y][x] = connectors[tuple(sorted(forced_directions))]
+                changes_made = True
+                if 0 < check_closed_path(board, start=(x, y)) < final_path_length:
                     continue
-                direct_connections = []
-                available_directions = []
-                if y > 0 and (neighbor := board[y - 1][x]) in ["|", "F", "7", "."]:
-                    available_directions.append("above")
-                    if neighbor != ".":
-                        direct_connections.append("above")
-                if y < max_y - 1 and (neighbor := board[y + 1][x]) in [
-                    "|",
-                    "L",
-                    "J",
-                    ".",
-                ]:
-                    available_directions.append("below")
-                    if neighbor != ".":
-                        direct_connections.append("below")
-                if x > 0 and (neighbor := board[y][x - 1]) in ["-", "F", "L", "."]:
-                    available_directions.append("left")
-                    if neighbor != ".":
-                        direct_connections.append("left")
-                if x < max_x - 1 and (neighbor := board[y][x + 1]) in [
-                    "-",
-                    "7",
-                    "J",
-                    ".",
-                ]:
-                    available_directions.append("right")
-                    if neighbor != ".":
-                        direct_connections.append("right")
-                if len(direct_connections) == 2:
-                    board[y][x] = connectors[tuple(sorted(direct_connections))]
-                    changes_made = True
-                elif len(available_directions) == 2:
-                    board[y][x] = connectors[tuple(sorted(available_directions))]
-                    changes_made = True
+                if check_loop and check_closed_path(board) == final_path_length:
+                    return board
+                queue.append((i+1, board))
+                continue
+            if len(available_directions) == 2:
+                board[y][x] = connectors[tuple(sorted(available_directions))]
+                changes_made = True
+                if check_loop and check_closed_path(board) == final_path_length:
+                    return board
+                queue.append((i+1, board))
+                continue
+            if only_forced:
+                queue.append((i+1, board))
+                continue
+            if len(forced_directions) == 1:
+                forced_direction = next(iter(forced_directions))
+                other_directions = [
+                    direction
+                    for direction in available_directions
+                    if direction != forced_direction
+                ]
+                possible_connectors = [
+                    connectors[tuple(sorted([forced_direction, other_direction]))]
+                    for other_direction in other_directions
+                ]
+            else:
+                possible_connectors = [
+                    connectors[tuple(sorted(combination))]
+                    for combination in combinations(available_directions, 2)
+                ]
+            for connector in possible_connectors:
+                next_board = deepcopy(board)
+                next_board[y][x] = connector
+                if check_loop and check_closed_path(next_board) == final_path_length:
+                    return next_board
+                queue.append((i + 1, next_board))
 
     return board
 
 
-def precompute_path_segments(board: list[list[str]]) -> dict[tuple[int, int], tuple[tuple[int, int], ...]]:
-    max_x, max_y = len(board[0]), len(board)
-    deltas_per_connector = {
-        "-": ((-1, 0), (1, 0)),
-        "|": ((0, -1), (0, 1)),
-        "F": ((1, 0), (0, 1)),
-        "7": ((-1, 0), (0, 1)),
-        "L": ((0, -1), (1, 0)),
-        "J": ((0, -1), (-1, 0)),
-    }
+def check_closed_path(board: list[list[str]], start: tuple[int, int] = (0, 0)) -> int:
     outgoing_diff_per_connector_and_incoming_diff = {
         (-1, 0, "-"): (-1, 0),
         (-1, 0, "L"): (0, -1),
@@ -131,50 +176,7 @@ def precompute_path_segments(board: list[list[str]]) -> dict[tuple[int, int], tu
         (0, 1, "L"): (1, 0),
         (0, 1, "J"): (-1, 0),
     }
-    segments = {}
-    for y, line in enumerate(board):
-        for x, tile in enumerate(line):
-            if tile in deltas_per_connector:
-                deltas = [
-                    (dx, dy) for dx, dy in deltas_per_connector[tile]
-                    if (
-                        0 <= (xn := x + dx) < max_x
-                        and 0 <= (yn := y + dy) < max_y
-                        and board[yn][xn] != "."
-                    )
-                ]
-                if len(deltas) == 1:
-                    dx, dy = next(iter(deltas))
-                    xn, yn = x + dx, y + dy
-                    segment = ((x, y),)
-                    tile = board[yn][xn]
-                    while tile != ".":
-                        next_position = (xn, yn)
-                        segment = segment + (next_position,)
-                        dx, dy = outgoing_diff_per_connector_and_incoming_diff[
-                            dx,
-                            dy,
-                            tile
-                        ]
-                        xn, yn = xn + dx, yn + dy
-                        tile = board[yn][xn]
-                    segments[(x, y)] = segment
-    return segments
 
-def find_closed_path(board: list[list[str]]) -> tuple[tuple[int, int], ...]:
-    max_x, max_y = len(board[0]), len(board)
-    final_path_length = sum(1 for line in board for tile in line if tile != "#")
-
-    options_for_incoming_diff = {
-        (-1, 0): ("-", "L", "F"),
-        (1, 0): ("-", "7", "J"),
-        (0, -1): ("|", "7", "F"),
-        (0 , 1): ("|", "L", "J"),
-    }
-    precomputed_segments = precompute_path_segments(board)
-    _, first_segment = precomputed_segments.popitem()
-    del precomputed_segments[first_segment[-1]]
-    queue: deque[tuple[tuple[int, int], ...]] = deque([first_segment])
     deltas_per_connector = {
         "-": ((-1, 0), (1, 0)),
         "|": ((0, -1), (0, 1)),
@@ -184,98 +186,41 @@ def find_closed_path(board: list[list[str]]) -> tuple[tuple[int, int], ...]:
         "J": ((0, -1), (-1, 0)),
         ".": ((0, 1), (0, -1), (1, 0), (-1, 0)),
     }
-    while queue:
-        path = queue.pop()
-        x, y = path[-1]
-        if len(path) == final_path_length:
-            x0, y0 = path[0]
-            if (x-x0, y-y0) not in options_for_incoming_diff:
-                continue
-            return path
-        options = []
-        for dx, dy in deltas_per_connector[board[y][x]]:
-            if not (
-                    0 <= (xn := x + dx) < max_x
-                    and 0 <= (yn := y + dy) < max_y
-                    and (next_position := (xn, yn)) not in path
-            ):
-                continue
-            if (next_tile := board[yn][xn]) == ".":
-                options.append((next_position,))
-                continue
-            if next_tile not in options_for_incoming_diff[(dx, dy)]:
-                continue
-            if next_position in precomputed_segments:
-                options.append(precomputed_segments[next_position])
-                continue
-            options.append((next_position,))
-        forced = [
-            option for option in options if
-            board[option[0][1]][option[0][0]] != "."
+    x, y = start
+    path = ((x, y),)
+    (dxp, dyp), (dx, dy) = deltas_per_connector[board[y][x]]
+    end = (x+dxp, y+dyp)
+    xn, yn = x + dx, y + dy
+    tile = board[yn][xn]
+    while tile != ".":
+        next_position = (xn, yn)
+        path = path + (next_position,)
+        if next_position == end:
+            return len(path)
+        dx, dy = outgoing_diff_per_connector_and_incoming_diff[
+            dx,
+            dy,
+            tile
         ]
-        if len(forced) > 1:
-            continue
-        if len(forced) == 1:
-            queue.append(path + next(iter(forced)))
-            continue
-        queue.extend(path + option for option in options)
+        xn, yn = xn + dx, yn + dy
+        tile = board[yn][xn]
 
-    raise RuntimeError("No path found")
+    return 0
 
 
-def fill_closed_path(board: list[list[str]], path: tuple[tuple[int, int], ...]) -> list[
-    list[str]
-]:
-    diffs = ((x - xp, y - yp) for (xp, yp), (x, y) in
-    pairwise(path[-1:] + path + path[:1]))
-    connectors = {
-        ((0, 1), (0, 1)): "|",
-        ((0, -1), (0, -1)): "|",
-        ((1, 0), (1, 0)): "-",
-        ((-1, 0), (-1, 0)): "-",
-        ((0, -1), (1, 0)): "F",
-        ((-1, 0), (0, 1)): "F",
-        ((1, 0), (0, 1)): "7",
-        ((0, -1), (-1, 0)): "7",
-        ((0, 1), (1, 0)): "L",
-        ((-1, 0), (0, -1)): "L",
-        ((1, 0), (0, -1)): "J",
-        ((0, 1), (-1, 0)): "J",
-    }
-    for (diff_in, diff_out), position in zip(pairwise(diffs), path, strict=True):
-        connector = connectors[(diff_in, diff_out)]
-        x, y = position
-        if board[y][x] == ".":
-            board[y][x] = connector
-        elif board[y][x] != connector:
-            raise RuntimeError(
-                f"Error on path: position {(x, y)} has {connector} on path but "
-                f"{board[y][x]} on board",
-            )
-
-    return board
-
-
-path_example_board = """...
-.#.
-..."""
-path_example = ((0, 0), (1, 0), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (0, 1))
-assert fill_closed_path(parse_input(path_example_board), path_example) == parse_input(
-    time_example,
-)
+assert check_closed_path(parse_input(time_example))
 
 
 def part_1(used_input: str) -> int:
     board = parse_input(used_input)
-    board = fill_forced_tiles(board)
+    board = fill_tiles(board)
     return compute_time(board)
 
 
 def part_2(used_input: str) -> int:
     board = parse_input(used_input)
-    board = fill_forced_tiles(board)
-    path = find_closed_path(board)
-    board = fill_closed_path(board, path)
+    board = fill_tiles(board)
+    board = fill_tiles(board, only_forced=False)
     return compute_time(board)
 
 
